@@ -2830,9 +2830,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function renderAllPlayers() {
   const container = document.getElementById('playersContainer');
+  if (!container) return;
   container.innerHTML = '';
 
+  if (!appState || !Array.isArray(appState.players)) {
+    appState = sanitizeAppState(null);
+  }
+
   appState.players.forEach((player, pIdx) => {
+    if (!player) return;
     const card = document.createElement('div');
     card.className = 'player-card';
 
@@ -2840,7 +2846,7 @@ function renderAllPlayers() {
     const header = document.createElement('div');
     header.className = 'player-header';
     header.innerHTML = `
-      <span class="player-title">P${player.id}</span>
+      <span class="player-title">P${player.id || (pIdx + 1)}</span>
       <button class="btn" style="padding: 4px 10px; font-size: 0.8rem;" onclick="rollSinglePlayer(${pIdx})">🎲 この枠を振る</button>
     `;
     card.appendChild(header);
@@ -2850,24 +2856,25 @@ function renderAllPlayers() {
     select.className = 'char-select';
     select.onchange = (e) => onCharChange(pIdx, e.target.value);
     
-    let options = `<option value="なし" ${player.character === 'なし' ? 'selected' : ''}>なし</option>`;
-    options += `<option value="ランダム" ${player.character === 'ランダム' ? 'selected' : ''}>ランダム</option>`;
+    const curChar = player.character || 'なし';
+    let options = `<option value="なし" ${curChar === 'なし' ? 'selected' : ''}>なし</option>`;
+    options += `<option value="ランダム" ${curChar === 'ランダム' ? 'selected' : ''}>ランダム</option>`;
     Object.keys(CHAR_CONFIG).forEach(c => {
-      options += `<option value="${c}" ${player.character === c ? 'selected' : ''}>${c}</option>`;
+      options += `<option value="${c}" ${curChar === c ? 'selected' : ''}>${c}</option>`;
     });
     select.innerHTML = options;
     card.appendChild(select);
 
     // Slot Table
-    if (player.character !== 'なし' && player.character !== 'ランダム' && CHAR_CONFIG[player.character]) {
-      const charInfo = CHAR_CONFIG[player.character];
+    if (curChar !== 'なし' && curChar !== 'ランダム' && CHAR_CONFIG[curChar]) {
+      const charInfo = CHAR_CONFIG[curChar];
       const table = document.createElement('table');
       table.className = 'slot-table';
 
       charInfo.slots.forEach((slotType, sIdx) => {
         const bgClass = SLOT_BG_CLASSES[slotType] || 'bg-default';
-        const isChecked = player.keeps[sIdx] !== false;
-        const resultText = player.results[sIdx] || '';
+        const isChecked = (player.keeps && player.keeps[sIdx] !== undefined) ? (player.keeps[sIdx] !== false) : true;
+        const resultText = (player.results && player.results[sIdx]) ? player.results[sIdx] : '';
 
         const tr = document.createElement('tr');
         tr.className = 'slot-row';
@@ -2985,30 +2992,77 @@ function connectRoom() {
 
     dbRef.on('value', (snapshot) => {
       const val = snapshot.val();
+      isRemoteUpdating = true;
       if (val && val.players) {
-        isRemoteUpdating = true;
-        appState = val;
-        renderAllPlayers();
-        isRemoteUpdating = false;
+        appState = sanitizeAppState(val);
       } else {
-        // 部屋のデータがFirebase上にまだない場合、初期データを書き込んで部屋を作成
+        // Firebase上がnullや不完全な場合、デフォルトの6人状態を作成して再書き込み
+        appState = sanitizeAppState(null);
         dbRef.set(appState);
       }
+      renderAllPlayers();
+      isRemoteUpdating = false;
     }, (error) => {
       console.error(error);
-      alert('【接続エラー】Firebaseへのアクセスが拒否されました。
-Firebase管理画面の「ルール」タブで .read と .write を true に設定してください。');
+      alert('【接続エラー】Firebaseへのアクセスが拒否されました。\nFirebase管理画面の「ルール」タブで .read と .write を true に設定してください。');
+      renderAllPlayers();
     });
 
     document.getElementById('syncStatus').classList.add('connected');
     document.getElementById('syncStatus').title = '同期中: 部屋 ' + roomId;
-    alert(`部屋番号 [ ${roomId} ] に接続しました！
-同じ部屋番号を入れたメンバーの画面がリアルタイムに連動します。`);
+    alert(`部屋番号 [ ${roomId} ] に接続しました！\n同じ部屋番号を入れたメンバーの画面がリアルタイムに連動します。`);
   } catch (err) {
     console.error(err);
     alert('リアルタイム同期の初期化に失敗しました。ローカルモードで動作します。');
+    renderAllPlayers();
   }
 }
+
+function sanitizeAppState(rawVal) {
+  const defaultPlayers = [];
+  let rawPlayers = [];
+  
+  if (rawVal && rawVal.players) {
+    if (Array.isArray(rawVal.players)) {
+      rawPlayers = rawVal.players;
+    } else if (typeof rawVal.players === 'object') {
+      for (let i = 0; i < 6; i++) {
+        rawPlayers.push(rawVal.players[i] || rawVal.players[String(i)] || {});
+      }
+    }
+  }
+
+  for (let i = 0; i < 6; i++) {
+    const rawP = rawPlayers[i] || {};
+    const charName = String(rawP.character || 'なし').trim();
+    
+    // Keeps array safety
+    let keeps = Array(14).fill(true);
+    if (Array.isArray(rawP.keeps)) {
+      keeps = rawP.keeps.map(k => k !== false);
+    } else if (rawP.keeps && typeof rawP.keeps === 'object') {
+      keeps = Array.from({ length: 14 }, (_, idx) => rawP.keeps[idx] !== false && rawP.keeps[String(idx)] !== false);
+    }
+
+    // Results array safety
+    let results = Array(14).fill('');
+    if (Array.isArray(rawP.results)) {
+      results = rawP.results.map(r => String(r || ''));
+    } else if (rawP.results && typeof rawP.results === 'object') {
+      results = Array.from({ length: 14 }, (_, idx) => String(rawP.results[idx] || rawP.results[String(idx)] || ''));
+    }
+
+    defaultPlayers.push({
+      id: i + 1,
+      character: charName,
+      keeps: keeps,
+      results: results
+    });
+  }
+
+  return { players: defaultPlayers };
+}
+
 
 function copyInviteLink() {
   const roomId = document.getElementById('roomIdInput').value.trim();
