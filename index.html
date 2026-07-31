@@ -2990,12 +2990,20 @@ function connectRoom() {
         appState = val;
         renderAllPlayers();
         isRemoteUpdating = false;
+      } else {
+        // 部屋のデータがFirebase上にまだない場合、初期データを書き込んで部屋を作成
+        dbRef.set(appState);
       }
+    }, (error) => {
+      console.error(error);
+      alert('【接続エラー】Firebaseへのアクセスが拒否されました。
+Firebase管理画面の「ルール」タブで .read と .write を true に設定してください。');
     });
 
     document.getElementById('syncStatus').classList.add('connected');
     document.getElementById('syncStatus').title = '同期中: 部屋 ' + roomId;
-    alert(`部屋番号 [ ${roomId} ] に接続しました！\n同じ部屋番号を入れたメンバーの画面がリアルタイムに連動します。`);
+    alert(`部屋番号 [ ${roomId} ] に接続しました！
+同じ部屋番号を入れたメンバーの画面がリアルタイムに連動します。`);
   } catch (err) {
     console.error(err);
     alert('リアルタイム同期の初期化に失敗しました。ローカルモードで動作します。');
